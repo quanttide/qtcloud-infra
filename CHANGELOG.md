@@ -9,4 +9,5 @@
 ### Added
 
 - `src/provider/`：qtcloud-infra 的 provider 服务端（Go）——desired / observed / drift / changes 状态与静态校验，`GET /routes` 跨仓路由单一来源；`quanttide-core-toolkit` 骨架 + `quanttide-auth-toolkit` identity 远程校验；不调阿里云 API（观测由 cli / CI / agent 上报）
+- `scripts/bootstrap/`：网关路由自举纳管脚本——把现网 `qtcloud-infra`（10 条）与 `qtcloud-devops`（46 条）路由写入 provider desired / observed，drift=0，结果为记录见该目录 README
 - `assets/skills/`：基础设施对象侧的可复用技能，命名 `qtcloud-infra-<对象>`——`api-gateway`、`function-compute`、`object-storage`，规则见该目录 README

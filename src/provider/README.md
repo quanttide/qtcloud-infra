@@ -145,6 +145,12 @@ ACR 镜像 → 阿里云 FC 3.0 `custom-container`，经系统 API 网关 `https
 - `manifests/terraform/`：FC 函数与 HTTP 触发器（环境变量已带 OSS storage 与 identity 网关基址）；
 - `scripts/api-gateway/deploy.sh`：网关路由幂等登记与发布（透传 `Authorization` 与查询参数）。
 
+## 自举实验
+
+`scripts/bootstrap/seed_gateway_routes.py` 把网关现网的 `qtcloud-infra` 与 `qtcloud-devops` 路由纳管为
+provider 的 desired / observed（drift=0，变更回写 applied），说明与结果见
+[scripts/bootstrap/README.md](../../scripts/bootstrap/README.md)。
+
 ## 目录
 
 ```
