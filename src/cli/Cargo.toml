@@ -1,0 +1,23 @@
+[package]
+name = "qtcloud-infra-cli"
+version = "0.1.0-alpha.1"
+edition = "2024"
+description = "量潮基础设施云 CLI：读写 provider 的期望状态、观测快照、漂移与变更"
+authors = ["QuantTide <opensource@quanttide.com>"]
+license = "Apache-2.0"
+repository = "https://github.com/quanttide/qtcloud-infra"
+homepage = "https://github.com/quanttide/qtcloud-infra"
+readme = "README.md"
+keywords = ["qtcloud", "quanttide", "infra", "cli"]
+categories = ["command-line-utilities"]
+
+[[bin]]
+name = "qtcloud-infra"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# 所有命令都是 HTTP 调用；走 rustls，不依赖系统 OpenSSL
+ureq = { version = "2.12", default-features = false, features = ["tls"] }

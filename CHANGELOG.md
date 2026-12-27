@@ -8,6 +8,7 @@
 
 ### Added
 
+- `src/cli/`：qtcloud-infra 的命令行端位（Rust，lib + bin，`0.1.0-alpha.1`）——命令面只调 provider 现有接口：`whoami`、`routes [--service]`、`desired get|put`、`observed get|put`、`drift`、`changes list|report`；令牌沿用共享凭据文件，网关 504 自动重试，写侧整份替换；本机假 provider 的进程级测试 15 条；`release-cli.yml` 由 `cli/*` tag 触发四道门 + 两平台二进制 + crates.io
 - `src/provider/`：qtcloud-infra 的 provider 服务端（Go）——desired / observed / drift / changes 状态与静态校验，`GET /routes` 跨仓路由单一来源；`quanttide-core-toolkit` 骨架 + `quanttide-auth-toolkit` identity 远程校验；不调阿里云 API（观测由 cli / CI / agent 上报）
 - `scripts/bootstrap/`：网关路由自举纳管脚本——把现网 `qtcloud-infra`（10 条）与 `qtcloud-devops`（46 条）路由写入 provider desired / observed，drift=0，结果为记录见该目录 README
 - `assets/skills/`：基础设施对象侧的可复用技能，命名 `qtcloud-infra-<对象>`——`api-gateway`、`function-compute`、`object-storage`，规则见该目录 README
