@@ -32,7 +32,29 @@ python3 scripts/bootstrap/seed_gateway_routes.py         # 头一轮那版（inf
 4. 把本轮 pending 变更回写执行结果（`PATCH /changes/{id}`，`status=applied`）；
 5. 回读 `GET /routes?service=qtcloud-infra` / `?service=qtcloud-devops` 校验条数。
 
-## 实验结果（2026-12-27，provider v0.1.0-alpha.1）
+## 三云登记结果（2026-12-27，provider 0.2.0-alpha.1 / cli 0.2.0-alpha.1）
+
+`seed_cloud_state.py` 把 code / devops / infra 三个云的整份现网情况登记进 provider：
+
+| 项 | 结果 |
+|----|------|
+| 网关路由 | 82 条：`qtcloud-code` 24 + `qtcloud-devops` 46 + `qtcloud-infra` 12，每条带声明的 `parameters` 与 `deployed` |
+| CDN 域名 | 6 条（两个云的 site／lite／studio），带 `certificate_expires_at`、`cname` 与回源桶 |
+| 探测 | 9 条：三个 provider 的 `/healthz`（都是 200，版本 `0.2.0-alpha.1`／`0.1.0-alpha.1`）与六个域名根 |
+| `GET /drift` | `{routes: 0, cdn_domains: 0, warnings: 0}` |
+| `GET /changes` | 88 条 create 变更 → 全部回写 `applied` |
+| 回读 `/routes?service=` | code 24 ／ devops 46 ／ infra 12 |
+
+两个坑：
+
+- **网关 `ServiceTimeout` 的单位是毫秒**：`scripts/api-gateway/deploy.sh` 原来写 `60`（＝60ms），
+  数据一多 `/drift` 与整份 `PUT /observed` 一秒内就收 `D504TO`（`x-ca-error-code: D504TO`、
+  文案「Backend service request timeout」）。改成 `60000` 后同一批数据全绿。
+  判法：走网关 504 而**直连 FC 同路径 200**，就是网关侧超时不是应用坏。
+- **整份写入经网关可能超时但已落盘**：服务端处理不因客户端断开而中止，所以 `PUT /desired`／
+  `/observed` 第一次超时后**别急着重发**，隔一会儿 `GET` 回读确认落没落，再往下走。
+
+## 头一轮实验结果（2026-12-27，provider v0.1.0-alpha.1）
 
 | 项 | 结果 |
 |----|------|

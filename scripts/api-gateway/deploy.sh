@@ -9,7 +9,7 @@
 #
 # 对外路径统一为 /qtcloud-infra/*，provider 后端为 /*（路由直挂，不带 /api 前缀）：
 # 期望状态 /desired、观测 /observed、漂移 /drift、路由 /routes、变更 /changes、
-# 身份 /me 与健康检查 /healthz。
+# 探测 /probes、身份 /me 与健康检查 /healthz。
 #
 # 鉴权头必须显式透传：API 网关默认不透传 Authorization，需声明 RequestParameter
 # (Location=HEAD) 并用 ServiceParametersMap 映射到后端同名头，否则 provider 收不到凭据。
@@ -70,6 +70,8 @@ APIS=(
   "qtcloud-infra-routes|GET|/qtcloud-infra/routes|/routes|1|service"
   "qtcloud-infra-changes|GET|/qtcloud-infra/changes|/changes|1|status,kind,resource"
   "qtcloud-infra-change-patch|PATCH|/qtcloud-infra/changes/{id}|/changes/{id}|1"
+  "qtcloud-infra-probes|GET|/qtcloud-infra/probes|/probes|1"
+  "qtcloud-infra-probes-put|PUT|/qtcloud-infra/probes|/probes|1"
 )
 
 # 参数映射：需要鉴权头或查询参数时，生成请求参数、服务参数与映射三段 JSON。
@@ -101,7 +103,9 @@ for a in d.get('ApiSummarys',{}).get('ApiSummary',[]):
 " || true)
 
   REQ="{\"RequestProtocol\":\"HTTPS\",\"RequestHttpMethod\":\"$method\",\"RequestPath\":\"$reqpath\",\"BodyFormat\":\"STREAM\"}"
-  SVC="{\"ServiceProtocol\":\"HTTP\",\"ServiceAddress\":\"$QTCLOUD_INFRA_FC\",\"ServicePath\":\"$svcpath\",\"ServiceHttpMethod\":\"$method\",\"Mock\":\"FALSE\",\"ContentTypeCatagory\":\"CLIENT\",\"ServiceTimeout\":60}"
+  # ServiceTimeout 的单位是毫秒（写 60 就是 60ms，网关一秒内就回 D504TO）——2026-12-27 实测：
+  # 82 条路由后整份 desired / observed 与 drift 读几十条集合要一两秒，写 60 时 /drift 必然 504。
+  SVC="{\"ServiceProtocol\":\"HTTP\",\"ServiceAddress\":\"$QTCLOUD_INFRA_FC\",\"ServicePath\":\"$svcpath\",\"ServiceHttpMethod\":\"$method\",\"Mock\":\"FALSE\",\"ContentTypeCatagory\":\"CLIENT\",\"ServiceTimeout\":60000}"
 
   if [ "$need_auth" = "1" ] || [ -n "$query" ]; then
     mapfile -t PARAM_SETS < <(build_params "$need_auth" "$query")

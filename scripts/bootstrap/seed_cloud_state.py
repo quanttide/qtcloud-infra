@@ -258,29 +258,50 @@ def collect_probes(services, domains):
 # ─── provider 调用 ───────────────────────────────────────────────────────────
 
 
-def call_provider(method: str, path: str, token: str, payload=None):
+class ProviderTimeout(Exception):
+    """网关 60 秒超时：整份写入的服务端还在写，隔一会儿回读确认它落没落。"""
+
+
+def call_provider(method: str, path: str, token: str, payload=None, attempts: int = RETRIES):
     url = PROVIDER_BASE + path
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    request = urllib.request.Request(url, data=data, method=method)
-    request.add_header("Authorization", "Bearer " + token)
-    if data is not None:
-        request.add_header("Content-Type", "application/json")
     last = ""
-    for attempt in range(1, RETRIES + 1):
+    for attempt in range(1, attempts + 1):
+        request = urllib.request.Request(url, data=data, method=method)
+        request.add_header("Authorization", "Bearer " + token)
+        if data is not None:
+            request.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(request, timeout=40) as response:
+            with urllib.request.urlopen(request, timeout=90) as response:
                 return json.loads(response.read().decode("utf-8") or "null")
         except urllib.error.HTTPError as error:
             body = error.read().decode("utf-8", "replace")
             if error.code == 504:
                 last = f"HTTP 504（第 {attempt} 次）"
-                time.sleep(1)
+                time.sleep(2)
                 continue
             raise SystemExit(f"provider {method} {path} 失败：HTTP {error.code} {body}")
-        except Exception as error:  # 网络抖动同样重试
+        except Exception as error:  # 超时与网络抖动同样重试
             last = f"{error}（第 {attempt} 次）"
-            time.sleep(1)
-    raise SystemExit(f"provider {method} {path} 连不上：{last}")
+            time.sleep(2)
+    raise ProviderTimeout(f"provider {method} {path} 连不上：{last}")
+
+
+def put_and_confirm(method_path: str, payload, confirm, token: str, tries: int = 6, wait: int = 20):
+    """PUT 整份快照：网关 60 秒超时是常态（服务端还在写），隔一会儿回读确认。
+
+    服务端处理不因客户端断开而中止，所以第一次 PUT 多半已经落盘；这里不重发整份，
+    而是等它落完再进下一步，避免多次慢写排队。
+    """
+    try:
+        call_provider("PUT", method_path, token, payload)
+    except ProviderTimeout as error:
+        print(f"  {method_path} 经网关超时，等它落盘：{error}")
+    for _ in range(tries):
+        if confirm():
+            return
+        time.sleep(wait)
+    raise SystemExit(f"{method_path} 等了 {tries * wait} 秒仍未在 provider 落盘")
 
 
 def main():
@@ -307,9 +328,27 @@ def main():
         return
 
     collected_at = now_rfc3339()
-    call_provider("PUT", "/desired", token, {"routes": desired_routes, "cdn_domains": desired_domains})
-    call_provider(
-        "PUT", "/observed", token,
+
+    def desired_landed() -> bool:
+        got = call_provider("GET", "/desired", token) or {}
+        return len(got.get("routes", [])) == len(desired_routes) and len(got.get("cdn_domains", [])) == len(desired_domains)
+
+    def observed_landed() -> bool:
+        got = call_provider("GET", "/observed", token) or {}
+        return (
+            got.get("collected_by") == "hermes"
+            and len(got.get("routes", [])) == len(observed_routes)
+            and len(got.get("cdn_domains", [])) == len(observed_domains)
+        )
+
+    def probes_landed() -> bool:
+        got = call_provider("GET", "/probes", token) or {}
+        return len(got.get("probes", [])) == len(probes) and got.get("collected_by") == "hermes"
+
+    put_and_confirm("/desired", {"routes": desired_routes, "cdn_domains": desired_domains}, desired_landed, token)
+    print("desired 已落盘")
+    put_and_confirm(
+        "/observed",
         {
             "routes": observed_routes,
             "cdn_domains": observed_domains,
@@ -317,11 +356,17 @@ def main():
             "collected_by": "hermes",
             "source": "aliyun cloudapi + aliyun cdn",
         },
+        observed_landed,
+        token,
     )
-    call_provider(
-        "PUT", "/probes", token,
+    print("observed 已落盘")
+    put_and_confirm(
+        "/probes",
         {"probes": probes, "collected_by": "hermes", "source": "curl"},
+        probes_landed,
+        token,
     )
+    print("probes 已落盘")
 
     drift = call_provider("GET", "/drift", token)
     print("漂移：", json.dumps(drift.get("summary", {}), ensure_ascii=False))
