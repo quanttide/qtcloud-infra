@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 )
 
 // 域名在 storage 中的集合名（键：<集合>/<domain>.json）。
@@ -31,7 +32,12 @@ type Domain struct {
 	OriginBucket string `json:"origin_bucket"`
 	CachePolicy  string `json:"cache_policy,omitempty"`
 	Certificate  string `json:"certificate,omitempty"`
-	State        string `json:"state"`
+	// CertificateExpiresAt 是证书到期时刻（RFC3339）：到期不是「声明与现网不一致」的漂移，
+	// 是时钟，所以单独记在这里，由 drift 的 warnings 提前 60 天报。
+	CertificateExpiresAt string `json:"certificate_expires_at,omitempty"`
+	// Cname 是 CDN 分配的 CNAME 目标：DNS 有没有指到它，看这条与解析结果对不上。
+	Cname string `json:"cname,omitempty"`
+	State string `json:"state"`
 }
 
 var (
@@ -45,6 +51,8 @@ func (d *Domain) Normalize() {
 	d.OriginBucket = strings.ToLower(strings.TrimSpace(d.OriginBucket))
 	d.CachePolicy = strings.TrimSpace(d.CachePolicy)
 	d.Certificate = strings.TrimSpace(d.Certificate)
+	d.CertificateExpiresAt = strings.TrimSpace(d.CertificateExpiresAt)
+	d.Cname = strings.ToLower(strings.TrimSpace(d.Cname))
 	d.State = strings.ToLower(strings.TrimSpace(d.State))
 }
 
@@ -78,6 +86,14 @@ func ValidateDomain(d Domain) error {
 	}
 	if d.State == StateOnline && d.Certificate == "" {
 		return fmt.Errorf("域名 %s 状态为 online 但未登记证书", d.Domain)
+	}
+	if d.CertificateExpiresAt != "" {
+		if _, err := time.Parse(time.RFC3339, d.CertificateExpiresAt); err != nil {
+			return fmt.Errorf("域名 %s 的 certificate_expires_at 不是 RFC3339：%q", d.Domain, d.CertificateExpiresAt)
+		}
+	}
+	if d.Cname != "" && (len(d.Cname) > 253 || strings.ContainsAny(d.Cname, "/ :")) {
+		return fmt.Errorf("域名 %s 的 cname 不合法：%q（只要主机名，不带协议与端口）", d.Domain, d.Cname)
 	}
 	return nil
 }
@@ -153,6 +169,8 @@ func FieldDiffs(a, b Domain) []FieldDiff {
 	add("origin_bucket", a.OriginBucket, b.OriginBucket)
 	add("cache_policy", a.CachePolicy, b.CachePolicy)
 	add("certificate", a.Certificate, b.Certificate)
+	add("certificate_expires_at", a.CertificateExpiresAt, b.CertificateExpiresAt)
+	add("cname", a.Cname, b.Cname)
 	add("state", a.State, b.State)
 	return out
 }

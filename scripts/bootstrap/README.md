@@ -4,13 +4,18 @@
 纳管为 qtcloud-infra provider 的 desired / observed，验证「跨仓路由单一来源」。
 provider 不调阿里云；本脚本是实验期的网关读写胶水，正式同步后续由 cli scope 的 `gateway sync` 承接。
 
-## 用法
+## 两个脚本
+
+| 脚本 | 管什么 |
+|---|---|
+| `seed_gateway_routes.py` | 头一轮自举：网关分组 `qtcloud` 下 `qtcloud-infra` + `qtcloud-devops` 的路由 → provider 的 desired / observed（正文字段只有路由基础七项） |
+| `seed_cloud_state.py` | 现行口径：**code / devops / infra 三个云**的整份现网情况——77 条路由（连声明的 `parameters` 与发布状态）、6 条 CDN 域名（连证书到期、CNAME、回源桶）、9 条探测（三个 provider 的 `/healthz` 与六个域名根），写 desired / observed / probes |
 
 ```bash
 # 默认读 ~/.config/quanttide/credentials.json 里 qtcloud-auth 的 PAT；也支持 QTCLOUD_INFRA_TOKEN / QTCLOUD_TOKEN
-python3 scripts/bootstrap/seed_gateway_routes.py
-# 只看现网清单，不写 provider
-python3 scripts/bootstrap/seed_gateway_routes.py --dry-run
+python3 scripts/bootstrap/seed_cloud_state.py            # 三个云整份登记
+python3 scripts/bootstrap/seed_cloud_state.py --dry-run  # 只看现网清单，不写 provider
+python3 scripts/bootstrap/seed_gateway_routes.py         # 头一轮那版（infra + devops 路由）
 ```
 
 | 环境变量 | 默认 | 说明 |

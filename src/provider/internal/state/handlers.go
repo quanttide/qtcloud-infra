@@ -13,6 +13,7 @@ import (
 
 	"github.com/quanttide/qtcloud-infra/provider/internal/cdn"
 	"github.com/quanttide/qtcloud-infra/provider/internal/gateway"
+	"github.com/quanttide/qtcloud-infra/provider/internal/probe"
 )
 
 // Register 在 mux 上挂载状态路由（路径直挂，不带 /api 前缀）：
@@ -25,6 +26,8 @@ import (
 //	GET   /routes              列出期望路由（?service= 过滤；跨仓路由单一来源）
 //	GET   /changes             列出变更记录（?status=&kind=&resource= 过滤）
 //	PATCH /changes/{id}        回写执行结果
+//	GET   /probes              读取最近一次探测快照
+//	PUT   /probes              幂等整份替换探测快照（非 200 进 drift 的 warnings）
 func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /desired", s.handleGetDesired)
 	mux.HandleFunc("PUT /desired", s.handlePutDesired)
@@ -34,6 +37,8 @@ func (s *Service) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /routes", s.handleListRoutes)
 	mux.HandleFunc("GET /changes", s.handleListChanges)
 	mux.HandleFunc("PATCH /changes/{id}", s.handlePatchChange)
+	mux.HandleFunc("GET /probes", s.handleGetProbes)
+	mux.HandleFunc("PUT /probes", s.handlePutProbes)
 }
 
 type desiredRequest struct {
@@ -48,19 +53,40 @@ type desiredResponse struct {
 }
 
 type observedRequest struct {
-	Routes     []gateway.ObservedRoute `json:"routes"`
-	CDNDomains []cdn.Domain            `json:"cdn_domains"`
+	Routes      []gateway.ObservedRoute `json:"routes"`
+	CDNDomains  []cdn.Domain            `json:"cdn_domains"`
+	CollectedAt *time.Time              `json:"collected_at"`
+	CollectedBy string                  `json:"collected_by"`
+	Source      string                  `json:"source"`
 }
 
 type observedResponse struct {
-	Routes     []gateway.ObservedRoute `json:"routes"`
-	CDNDomains []cdn.Domain            `json:"cdn_domains"`
-	ObservedAt time.Time               `json:"observed_at"`
+	Routes      []gateway.ObservedRoute `json:"routes"`
+	CDNDomains  []cdn.Domain            `json:"cdn_domains"`
+	ObservedAt  time.Time               `json:"observed_at"`
+	CollectedAt time.Time               `json:"collected_at"`
+	CollectedBy string                  `json:"collected_by,omitempty"`
+	Source      string                  `json:"source,omitempty"`
+}
+
+type probesRequest struct {
+	Probes      []probe.Probe `json:"probes"`
+	CollectedBy string        `json:"collected_by"`
+	Source      string        `json:"source"`
+}
+
+type probesResponse struct {
+	Probes      []probe.Probe `json:"probes"`
+	ReportedAt  time.Time     `json:"reported_at"`
+	CollectedAt time.Time     `json:"collected_at"`
+	CollectedBy string        `json:"collected_by,omitempty"`
+	Source      string        `json:"source,omitempty"`
 }
 
 type driftSummary struct {
 	Routes     int `json:"routes"`
 	CDNDomains int `json:"cdn_domains"`
+	Warnings   int `json:"warnings"`
 }
 
 type driftResponse struct {
@@ -68,6 +94,7 @@ type driftResponse struct {
 	ObservedAt       time.Time           `json:"observed_at"`
 	Routes           []gateway.DriftItem `json:"routes"`
 	CDNDomains       []cdn.DriftItem     `json:"cdn_domains"`
+	Warnings         []Warning           `json:"warnings"`
 	Summary          driftSummary        `json:"summary"`
 }
 
@@ -114,9 +141,12 @@ func (s *Service) handleGetObserved(w http.ResponseWriter, _ *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, observedResponse{
-		Routes:     st.Routes,
-		CDNDomains: st.CDNDomains,
-		ObservedAt: st.ObservedAt,
+		Routes:      st.Routes,
+		CDNDomains:  st.CDNDomains,
+		ObservedAt:  st.ObservedAt,
+		CollectedAt: st.CollectedAt,
+		CollectedBy: st.CollectedBy,
+		Source:      st.Source,
 	})
 }
 
@@ -125,15 +155,62 @@ func (s *Service) handlePutObserved(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	st, err := s.PutObserved(ObservedInput{Routes: req.Routes, CDNDomains: req.CDNDomains})
+	st, err := s.PutObserved(ObservedInput{
+		Routes:      req.Routes,
+		CDNDomains:  req.CDNDomains,
+		CollectedAt: req.CollectedAt,
+		CollectedBy: req.CollectedBy,
+		Source:      req.Source,
+	})
 	if err != nil {
 		writeServiceError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, observedResponse{
-		Routes:     st.Routes,
-		CDNDomains: st.CDNDomains,
-		ObservedAt: st.ObservedAt,
+		Routes:      st.Routes,
+		CDNDomains:  st.CDNDomains,
+		ObservedAt:  st.ObservedAt,
+		CollectedAt: st.CollectedAt,
+		CollectedBy: st.CollectedBy,
+		Source:      st.Source,
+	})
+}
+
+func (s *Service) handleGetProbes(w http.ResponseWriter, _ *http.Request) {
+	st, err := s.Probes()
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, probesResponse{
+		Probes:      st.Probes,
+		ReportedAt:  st.ReportedAt,
+		CollectedAt: st.CollectedAt,
+		CollectedBy: st.CollectedBy,
+		Source:      st.Source,
+	})
+}
+
+func (s *Service) handlePutProbes(w http.ResponseWriter, r *http.Request) {
+	var req probesRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	st, err := s.PutProbes(ProbeInput{
+		Probes:      req.Probes,
+		CollectedBy: req.CollectedBy,
+		Source:      req.Source,
+	})
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, probesResponse{
+		Probes:      st.Probes,
+		ReportedAt:  st.ReportedAt,
+		CollectedAt: st.CollectedAt,
+		CollectedBy: st.CollectedBy,
+		Source:      st.Source,
 	})
 }
 
@@ -148,9 +225,11 @@ func (s *Service) handleGetDrift(w http.ResponseWriter, _ *http.Request) {
 		ObservedAt:       st.ObservedAt,
 		Routes:           st.Routes,
 		CDNDomains:       st.CDNDomains,
+		Warnings:         st.Warnings,
 		Summary: driftSummary{
 			Routes:     len(st.Routes),
 			CDNDomains: len(st.CDNDomains),
+			Warnings:   len(st.Warnings),
 		},
 	})
 }
@@ -223,6 +302,8 @@ func writeServiceError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not_found", "尚未写入期望状态（PUT /desired）")
 	case errors.Is(err, ErrObservedNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "尚未上报观测快照（PUT /observed）")
+	case errors.Is(err, ErrProbesNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "尚未上报探测快照（PUT /probes）")
 	case errors.Is(err, storage.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", "记录不存在")
 	default:

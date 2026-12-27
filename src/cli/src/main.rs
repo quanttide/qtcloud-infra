@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
-use qtcloud_infra_cli::{changes, client, drift, routes, state, whoami};
+use qtcloud_infra_cli::{changes, client, drift, probes, routes, state, whoami};
 
 #[derive(Parser)]
 #[command(
@@ -50,6 +50,22 @@ enum Commands {
     Changes {
         #[command(subcommand)]
         command: ChangesCommands,
+    },
+    /// 探测快照：get 读最近一次（非 200 会进 drift 的 warnings），put 整份上报
+    Probes {
+        #[command(subcommand)]
+        command: ProbesCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum ProbesCommands {
+    /// 读最近一次探测快照（未上报时 404）
+    Get,
+    /// 整份替换探测快照：一条条 URL + 状态码 + 检查时间
+    Put {
+        /// JSON 文件路径（`{probes:[...], collected_by?, source?}`）
+        file: PathBuf,
     },
 }
 
@@ -128,6 +144,10 @@ fn main() -> std::process::ExitCode {
                 result,
                 by,
             } => changes::report(&base, &id, &status, result.as_deref(), by.as_deref()),
+        },
+        Commands::Probes { command } => match command {
+            ProbesCommands::Get => probes::get(&base),
+            ProbesCommands::Put { file } => probes::put(&base, &file),
         },
     };
 

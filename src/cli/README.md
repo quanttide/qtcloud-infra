@@ -25,16 +25,19 @@ qtcloud-infra observed put <文件.json>                # PUT /observed，整份
 qtcloud-infra drift                                   # GET /drift
 qtcloud-infra changes  list [--status <状态>] [--kind <种类>] [--resource <标识>]
 qtcloud-infra changes  report <id> --status <applied|failed> [--result <说明>] [--by <回写人>]
+qtcloud-infra probes   get                            # GET /probes，最近一次探测快照
+qtcloud-infra probes   put <文件.json>                # PUT /probes，整份上报
 ```
 
 ## 令牌
 
 `/healthz` 之外都要令牌：`Authorization: Bearer <令牌>`，provider 把它发给身份云 `/userinfo` 验。令牌取自共享凭据文件——`QTCLOUD_CREDENTIALS` 优先，默认 `~/.config/quanttide/credentials.json`，按身份云地址分节（`<基址 origin>/qtcloud-auth`，`QTCLOUD_AUTH_URL` 可覆盖）。没有令牌时直接报错并说明先跑 `qtcloud-auth login`，本命令不自动登录。
 
-## 两条要知道的语义
+## 三条要知道的语义
 
 - **`put` 是整份替换，不是按 id 合并**：清单里漏一条等于删一条，provider 会把它落成一条 `delete` 变更。改之前先 `get` 拿全量，只动要动的那条。
 - **网关会回 504**：那是瞬时抖动（`/healthz` 200 就说明容器活着），每条请求自动重试，最多 5 次、间隔 1 秒。
+- **到期与健康不进四态漂移**：`drift` 另带 `warnings`——`certificate_expiring`（`certificate_expires_at` 距今不足 60 天）与 `probe_unhealthy`（探测状态码非 200）。证书到期是时钟不是差异，别拿 `missing`/`changed` 去读它。
 
 ## 退出码
 

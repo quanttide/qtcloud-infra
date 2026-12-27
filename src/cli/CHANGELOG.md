@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0-alpha.1] - 2026-12-27
+
+### 新增
+
+- `probes get`／`probes put <文件>`：读写探测快照（`GET`／`PUT /probes`）——一条条 URL + 状态码 + 检查时间 + 版本，provider 拿它算健康警告（非 200 进 `drift` 的 `warnings`）
+- 配合 provider `0.2.0-alpha.1` 的新字段：路由多 `parameters`（网关声明的查询/请求头参数）、CDN 域名多 `certificate_expires_at` 与 `cname`、`observed put` 可带 `collected_by`／`source`／`collected_at`——这些字段直接写在 `put` 的文件里，命令面不变
+
 ## [0.1.0-alpha.1] - 2026-12-27
 
 ### 新增

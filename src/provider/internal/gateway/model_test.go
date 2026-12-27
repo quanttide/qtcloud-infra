@@ -72,7 +72,7 @@ func TestNormalize(t *testing.T) {
 
 	in := []Route{r}
 	out := NormalizeRoutes(in)
-	if len(out) != 1 || out[0] != r {
+	if len(out) != 1 || !reflect.DeepEqual(out[0], r) {
 		t.Fatalf("NormalizeRoutes = %+v", out)
 	}
 	obs := NormalizeObservedRoutes([]ObservedRoute{{Route: r, Deployed: true}})

@@ -30,6 +30,86 @@ type Route struct {
 	AuthType       string `json:"auth_type"`
 	Timeout        int    `json:"timeout"`
 	Visibility     string `json:"visibility"`
+	// Parameters 是网关路由上声明的请求参数（查询串或请求头）。传统网关默认丢弃未声明的参数，
+	// 所以「声明了哪些参数」属于正本：少了它，参数被丢只能在线上撞见。
+	Parameters []Parameter `json:"parameters,omitempty"`
+}
+
+// Parameter 是一条声明的请求参数。
+type Parameter struct {
+	Name     string `json:"name"`
+	Location string `json:"location"`
+	Required bool   `json:"required,omitempty"`
+}
+
+// 参数位置三选一：查询串、请求头、路径（路径参数已写在 path 里，这里可登记是否必填）。
+var parameterLocations = map[string]bool{
+	"QUERY": true, "HEAD": true, "PATH": true,
+}
+
+var parameterNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+
+// NormalizeParameters 规范化参数表：去空白、位置大写、按位置与名字排序（比较才稳定）。
+func NormalizeParameters(in []Parameter) []Parameter {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]Parameter, 0, len(in))
+	seen := make(map[string]bool, len(in))
+	for _, item := range in {
+		name := strings.TrimSpace(item.Name)
+		location := strings.ToUpper(strings.TrimSpace(item.Location))
+		if name == "" || location == "" {
+			continue
+		}
+		key := location + " " + name
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, Parameter{Name: name, Location: location, Required: item.Required})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Location != out[j].Location {
+			return out[i].Location < out[j].Location
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+// ParametersCanonical 把参数表渲染成稳定字符串，用于字段差异比较
+// （如 `HEAD:Authorization,QUERY:codebase,QUERY:deliverable`）。
+func ParametersCanonical(in []Parameter) string {
+	parts := make([]string, 0, len(in))
+	for _, item := range NormalizeParameters(in) {
+		part := item.Location + ":" + item.Name
+		if item.Required {
+			part += "!"
+		}
+		parts = append(parts, part)
+	}
+	return strings.Join(parts, ",")
+}
+
+// ValidateParameters 校验参数表：名字合法、位置在三值内、同名同位置不重复。
+func ValidateParameters(routeID string, in []Parameter) error {
+	seen := make(map[string]bool, len(in))
+	for _, item := range in {
+		if !parameterNamePattern.MatchString(item.Name) {
+			return fmt.Errorf("路由 %s 的参数名不合法：%q", routeID, item.Name)
+		}
+		if !parameterLocations[item.Location] {
+			return fmt.Errorf("路由 %s 的参数 %s 的 location 不合法：%q（允许 QUERY / HEAD / PATH）",
+				routeID, item.Name, item.Location)
+		}
+		key := item.Location + " " + item.Name
+		if seen[key] {
+			return fmt.Errorf("路由 %s 的参数重复：%s %s", routeID, item.Location, item.Name)
+		}
+		seen[key] = true
+	}
+	return nil
 }
 
 // ObservedRoute 是网关回读的一条路由；除正本字段外带发布状态。
@@ -64,6 +144,7 @@ func (r *Route) Normalize() {
 	r.BackendService = strings.TrimSpace(r.BackendService)
 	r.AuthType = strings.ToLower(strings.TrimSpace(r.AuthType))
 	r.Visibility = strings.ToLower(strings.TrimSpace(r.Visibility))
+	r.Parameters = NormalizeParameters(r.Parameters)
 }
 
 // Normalize 规范化内嵌路由字段。
@@ -119,6 +200,9 @@ func ValidateRoute(r Route) error {
 	}
 	if !visibilities[r.Visibility] {
 		return fmt.Errorf("路由 %s 的 visibility 不合法：%q（允许 public / private）", r.ID, r.Visibility)
+	}
+	if err := ValidateParameters(r.ID, r.Parameters); err != nil {
+		return err
 	}
 	return nil
 }
@@ -271,6 +355,7 @@ func FieldDiffs(a, b Route) []FieldDiff {
 	add("auth_type", a.AuthType, b.AuthType)
 	add("timeout", a.Timeout, b.Timeout)
 	add("visibility", a.Visibility, b.Visibility)
+	add("parameters", ParametersCanonical(a.Parameters), ParametersCanonical(b.Parameters))
 	return out
 }
 

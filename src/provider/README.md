@@ -64,11 +64,13 @@ go run ./cmd/server
 | `GET /desired` | 读取整份期望状态；未写入 404 |
 | `PUT /desired` | 幂等整份替换期望状态：`{routes?, cdn_domains?}`；校验失败 400，变更写进 changes |
 | `GET /observed` | 读取最近一次观测快照；未上报 404 |
-| `PUT /observed` | 幂等整份替换观测快照：`{routes?, cdn_domains?}` |
+| `PUT /observed` | 幂等整份替换观测快照：`{routes?, cdn_domains?, collected_at?, collected_by?, source?}`（后三项是采集元数据，可省，省了就按上报时刻算） |
 | `GET /drift` | desired 与最近观测的漂移（任一侧未就绪 404） |
 | `GET /routes` | 列出期望路由，`?service=` 过滤；跨仓路由单一来源（devops provider 与网关同步共用） |
 | `GET /changes` | 列出变更记录，`?status=&kind=&resource=` 过滤；按创建时间倒序 |
 | `PATCH /changes/{id}` | 回写执行结果：`{status?, result?, reported_by?}` |
+| `GET /probes` | 最近一次探测快照（未上报 404）：`{probes[], reported_at, collected_at, collected_by?, source?}` |
+| `PUT /probes` | 幂等整份替换探测快照：`{probes[], collected_by?, source?}`；校验 id 唯一、URL http(s)、status 100-599、checked_at RFC3339 |
 
 ## 正本模型
 
@@ -85,6 +87,7 @@ go run ./cmd/server
 | `auth_type` | `anonymous` / `app` |
 | `timeout` | 1–3600 秒 |
 | `visibility` | `public` / `private` |
+| `parameters` | 声明的请求参数表：`[{name, location, required?}]`，`location` 取 `QUERY`/`HEAD`/`PATH`（传统网关默认丢未声明的参数，所以这张表属正本） |
 
 观测路由多一个 `deployed`（是否已发布）。
 
@@ -102,7 +105,9 @@ go run ./cmd/server
 | `domain` | 域名（小写，至少两级，允许 `*.` 泛域名），唯一 |
 | `origin_bucket` | 回源桶引用：OSS 桶名 3–63 位小写字母/数字/连字符 |
 | `cache_policy` | 缓存策略（可选） |
-| `certificate` | 证书（`state=online` 必填） |
+| `certificate` | 证书（`state=online` 必填），写证书域（如 `*.cloud.quanttide.com`） |
+| `certificate_expires_at` | 证书到期时刻（RFC3339）：到期是时钟不是差异，由 `drift` 的 warnings 报 |
+| `cname` | CDN 分配的 CNAME 目标（只看主机名）：DNS 有没有指到它，拿这条与解析结果比 |
 | `state` | `online` / `offline`；desired 是期望状态，observed 是实际状态 |
 
 ## 漂移（drift）
@@ -115,6 +120,18 @@ go run ./cmd/server
 | `extra` | observed 有，desired 没有 |
 | `changed` | 两侧都有但正本字段不同；`fields` 列出逐字段差异 |
 | `not_deployed` | 仅路由：正本一致但观测 `deployed=false` |
+
+### 到期与健康提醒（`warnings`）
+
+四态只描述「声明与现网不一致」；**证书到期与探测失败是随时间或探测变的事实，不塞进四态**，
+单独由 `GET /drift` 的 `warnings` 数组回：
+
+| kind | 触发 | 字段 |
+|------|------|------|
+| `certificate_expiring` | 观测到的 CDN 域名 `certificate_expires_at` 距 `now` 不足 60 天（或已过期） | `resource_id`＝域名，`message`，`expires_at`，`days_left`（负数＝已过期） |
+| `probe_unhealthy` | 探测快照里 `status != 200` | `resource_id`＝探测 id，`message`＝`HTTP <status>` |
+
+`summary.warnings` 给条数；`days_left` 与 60 天阈值写在 `internal/state/service.go`。
 
 ## 变更记录（changes）
 
@@ -134,7 +151,8 @@ go run ./cmd/server
 | `desired_cdn_domains` | 域名 | 期望域名 |
 | `observed_cdn_domains` | 域名 | 观测域名 |
 | `changes` | UUID | 变更记录 |
-| `infra_meta` | `desired` / `observed` | 两侧最近更新时间 |
+| `probes` | 探测 id | 探测快照 |
+| `infra_meta` | `desired` / `observed` / `probes` | 三侧最近写入时刻 + 采集元数据（`collected_at`／`collected_by`／`source`） |
 
 ## 部署
 

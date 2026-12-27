@@ -23,6 +23,7 @@ import (
 	"github.com/quanttide/qtcloud-infra/provider/internal/cdn"
 	"github.com/quanttide/qtcloud-infra/provider/internal/change"
 	"github.com/quanttide/qtcloud-infra/provider/internal/gateway"
+	"github.com/quanttide/qtcloud-infra/provider/internal/probe"
 )
 
 const (
@@ -31,18 +32,21 @@ const (
 	CollectionDesiredDomains  = cdn.CollectionDesiredDomains
 	CollectionObservedDomains = cdn.CollectionObservedDomains
 	CollectionChanges         = change.Collection
+	CollectionProbes          = probe.Collection
 	CollectionMeta            = "infra_meta"
 )
 
 const (
 	metaDesired  = "desired"
 	metaObserved = "observed"
+	metaProbes   = "probes"
 )
 
 // 状态不存在。
 var (
 	ErrDesiredNotFound  = errors.New("desired not found")
 	ErrObservedNotFound = errors.New("observed not found")
+	ErrProbesNotFound   = errors.New("probes not found")
 )
 
 // ValidationError 是业务校验失败（对外 400 invalid_request）。
@@ -54,9 +58,14 @@ func invalidf(format string, args ...any) error {
 	return &ValidationError{Message: fmt.Sprintf(format, args...)}
 }
 
+// meta 是每一侧快照的元记录：写下来的时刻，加上上报人写的「什么时候采的、谁采的、哪来的」。
+// 没有采集元数据时只能看「最近一次上报」，判不出这份现状是不是几天前的旧账。
 type meta struct {
-	ID string    `json:"id"`
-	At time.Time `json:"at"`
+	ID          string     `json:"id"`
+	At          time.Time  `json:"at"`
+	CollectedAt *time.Time `json:"collected_at,omitempty"`
+	CollectedBy string     `json:"collected_by,omitempty"`
+	Source      string     `json:"source,omitempty"`
 }
 
 // Service 持有 desired / observed / changes 的读写与校验。
@@ -66,6 +75,7 @@ type Service struct {
 	observedRoutes  *repo.Collection[gateway.ObservedRoute]
 	observedDomains *repo.Collection[cdn.Domain]
 	changes         *repo.Collection[change.Change]
+	probes          *repo.Collection[probe.Probe]
 	meta            *repo.Collection[meta]
 
 	mu  sync.Mutex
@@ -80,6 +90,7 @@ func NewService(st storage.Storage) *Service {
 		observedRoutes:  repo.NewCollection[gateway.ObservedRoute](st, CollectionObservedRoutes),
 		observedDomains: repo.NewCollection[cdn.Domain](st, CollectionObservedDomains),
 		changes:         repo.NewCollection[change.Change](st, CollectionChanges),
+		probes:          repo.NewCollection[probe.Probe](st, CollectionProbes),
 		meta:            repo.NewCollection[meta](st, CollectionMeta),
 		now:             func() time.Time { return time.Now().UTC() },
 	}
@@ -91,10 +102,13 @@ type DesiredInput struct {
 	CDNDomains []cdn.Domain
 }
 
-// ObservedInput 是 PUT /observed 的输入。
+// ObservedInput 是 PUT /observed 的输入；采集元数据可省，省了就按上报时刻算。
 type ObservedInput struct {
-	Routes     []gateway.ObservedRoute
-	CDNDomains []cdn.Domain
+	Routes      []gateway.ObservedRoute
+	CDNDomains  []cdn.Domain
+	CollectedAt *time.Time
+	CollectedBy string
+	Source      string
 }
 
 // DesiredState 是 desired 的聚合视图。
@@ -106,17 +120,55 @@ type DesiredState struct {
 
 // ObservedState 是 observed 的聚合视图。
 type ObservedState struct {
-	Routes     []gateway.ObservedRoute
-	CDNDomains []cdn.Domain
-	ObservedAt time.Time
+	Routes      []gateway.ObservedRoute
+	CDNDomains  []cdn.Domain
+	ObservedAt  time.Time
+	CollectedAt time.Time
+	CollectedBy string
+	Source      string
 }
 
-// DriftState 是 desired 与最近观测的差异视图。
+// DriftState 是 desired 与最近观测的差异视图，外加到期与健康两类提醒。
 type DriftState struct {
 	DesiredUpdatedAt time.Time
 	ObservedAt       time.Time
 	Routes           []gateway.DriftItem
 	CDNDomains       []cdn.DriftItem
+	Warnings         []Warning
+}
+
+// Warning 是到期与健康类的提醒：它不是「声明与现网不一致」的差异，是随时钟或探测变的事实。
+type Warning struct {
+	Kind       string `json:"kind"`
+	ResourceID string `json:"resource_id"`
+	Message    string `json:"message"`
+	ExpiresAt  string `json:"expires_at,omitempty"`
+	DaysLeft   *int   `json:"days_left,omitempty"`
+}
+
+const (
+	// WarningCertificateExpiring 是证书到期提醒（不足 CertificateWarnDays 天，或已过期）。
+	WarningCertificateExpiring = "certificate_expiring"
+	// WarningProbeUnhealthy 是探测非 200。
+	WarningProbeUnhealthy = "probe_unhealthy"
+	// CertificateWarnDays 是证书到期提前多少天开始报。
+	CertificateWarnDays = 60
+)
+
+// ProbeInput 是 PUT /probes 的输入。
+type ProbeInput struct {
+	Probes      []probe.Probe
+	CollectedBy string
+	Source      string
+}
+
+// ProbeState 是探测快照的聚合视图。
+type ProbeState struct {
+	Probes      []probe.Probe
+	ReportedAt  time.Time
+	CollectedAt time.Time
+	CollectedBy string
+	Source      string
 }
 
 // ChangeFilter 是 GET /changes 的过滤条件。
@@ -233,7 +285,7 @@ func (s *Service) PutDesired(in DesiredInput) (*DesiredState, error) {
 
 // Observed 读取最近一次上报的观测快照；未上报返回 ErrObservedNotFound。
 func (s *Service) Observed() (*ObservedState, error) {
-	at, err := s.readMeta(metaObserved)
+	record, err := s.readMetaRecord(metaObserved)
 	if errors.Is(err, storage.ErrNotFound) {
 		return nil, ErrObservedNotFound
 	}
@@ -248,10 +300,17 @@ func (s *Service) Observed() (*ObservedState, error) {
 	if err != nil {
 		return nil, err
 	}
+	collectedAt := record.At
+	if record.CollectedAt != nil {
+		collectedAt = *record.CollectedAt
+	}
 	return &ObservedState{
-		Routes:     sortedObservedRoutes(routes),
-		CDNDomains: sortedDomains(domains),
-		ObservedAt: at,
+		Routes:      sortedObservedRoutes(routes),
+		CDNDomains:  sortedDomains(domains),
+		ObservedAt:  record.At,
+		CollectedAt: collectedAt,
+		CollectedBy: record.CollectedBy,
+		Source:      record.Source,
 	}, nil
 }
 
@@ -282,13 +341,27 @@ func (s *Service) PutObserved(in ObservedInput) (*ObservedState, error) {
 		return nil, err
 	}
 	now := s.now()
-	if err := s.writeMeta(metaObserved, now); err != nil {
+	collectedAt := now
+	if in.CollectedAt != nil {
+		collectedAt = in.CollectedAt.UTC()
+	}
+	record := &meta{
+		ID:          metaObserved,
+		At:          now,
+		CollectedAt: &collectedAt,
+		CollectedBy: strings.TrimSpace(in.CollectedBy),
+		Source:      strings.TrimSpace(in.Source),
+	}
+	if err := s.writeMetaRecord(record); err != nil {
 		return nil, err
 	}
 	return &ObservedState{
-		Routes:     sortObservedRouteValues(routes),
-		CDNDomains: sortDomainValues(domains),
-		ObservedAt: now,
+		Routes:      sortObservedRouteValues(routes),
+		CDNDomains:  sortDomainValues(domains),
+		ObservedAt:  now,
+		CollectedAt: collectedAt,
+		CollectedBy: record.CollectedBy,
+		Source:      record.Source,
 	}, nil
 }
 
@@ -326,12 +399,141 @@ func (s *Service) Drift() (*DriftState, error) {
 		return nil, err
 	}
 
+	warnings := certificateWarnings(derefDomains(observedDomains), s.now())
+	items, err := s.probes.List()
+	if err != nil {
+		return nil, err
+	}
+	probeValues := make([]probe.Probe, 0, len(items))
+	for _, p := range items {
+		probeValues = append(probeValues, *p)
+	}
+	warnings = append(warnings, probeWarnings(probeValues)...)
+	sort.Slice(warnings, func(i, j int) bool {
+		if warnings[i].Kind != warnings[j].Kind {
+			return warnings[i].Kind < warnings[j].Kind
+		}
+		return warnings[i].ResourceID < warnings[j].ResourceID
+	})
+
 	return &DriftState{
 		DesiredUpdatedAt: desiredAt,
 		ObservedAt:       observedAt,
 		Routes:           gateway.Drift(derefRoutes(desiredRoutes), derefObservedRoutes(observedRoutes)),
 		CDNDomains:       cdn.Drift(derefDomains(desiredDomains), derefDomains(observedDomains)),
+		Warnings:         warnings,
 	}, nil
+}
+
+// Probes 读取最近一次上报的探测快照；未上报返回 ErrProbesNotFound。
+func (s *Service) Probes() (*ProbeState, error) {
+	record, err := s.readMetaRecord(metaProbes)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil, ErrProbesNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	items, err := s.probes.List()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]probe.Probe, 0, len(items))
+	for _, item := range items {
+		out = append(out, *item)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	collectedAt := record.At
+	if record.CollectedAt != nil {
+		collectedAt = *record.CollectedAt
+	}
+	return &ProbeState{
+		Probes:      out,
+		ReportedAt:  record.At,
+		CollectedAt: collectedAt,
+		CollectedBy: record.CollectedBy,
+		Source:      record.Source,
+	}, nil
+}
+
+// PutProbes 幂等整份替换探测快照。
+func (s *Service) PutProbes(in ProbeInput) (*ProbeState, error) {
+	probes := probe.NormalizeProbes(in.Probes)
+	if err := probe.ValidateList(probes); err != nil {
+		return nil, &ValidationError{Message: err.Error()}
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := replaceCollection(s.probes, probes, func(p probe.Probe) string { return p.ID }); err != nil {
+		return nil, err
+	}
+	now := s.now()
+	record := &meta{
+		ID:          metaProbes,
+		At:          now,
+		CollectedAt: &now,
+		CollectedBy: strings.TrimSpace(in.CollectedBy),
+		Source:      strings.TrimSpace(in.Source),
+	}
+	if err := s.writeMetaRecord(record); err != nil {
+		return nil, err
+	}
+	return &ProbeState{
+		Probes:      probes,
+		ReportedAt:  now,
+		CollectedAt: now,
+		CollectedBy: record.CollectedBy,
+		Source:      record.Source,
+	}, nil
+}
+
+// certificateWarnings 把「距到期不足 CertificateWarnDays 天」的域名挑出来。
+func certificateWarnings(domains []cdn.Domain, now time.Time) []Warning {
+	out := make([]Warning, 0)
+	for _, d := range domains {
+		if d.CertificateExpiresAt == "" {
+			continue
+		}
+		expires, err := time.Parse(time.RFC3339, d.CertificateExpiresAt)
+		if err != nil {
+			continue
+		}
+		if expires.Sub(now) >= time.Duration(CertificateWarnDays)*24*time.Hour {
+			continue
+		}
+		days := int(expires.Sub(now).Hours() / 24)
+		message := fmt.Sprintf("证书 %s 将在 %d 天后到期（%s）", d.Certificate, days, d.CertificateExpiresAt)
+		if days < 0 {
+			message = fmt.Sprintf("证书 %s 已过期 %d 天（%s）", d.Certificate, -days, d.CertificateExpiresAt)
+		}
+		left := days
+		out = append(out, Warning{
+			Kind:       WarningCertificateExpiring,
+			ResourceID: d.Domain,
+			Message:    message,
+			ExpiresAt:  d.CertificateExpiresAt,
+			DaysLeft:   &left,
+		})
+	}
+	return out
+}
+
+// probeWarnings 把非 200 的探测挑出来。
+func probeWarnings(probes []probe.Probe) []Warning {
+	out := make([]Warning, 0)
+	for _, p := range probes {
+		if p.Status == 200 {
+			continue
+		}
+		out = append(out, Warning{
+			Kind:       WarningProbeUnhealthy,
+			ResourceID: p.ID,
+			Message:    fmt.Sprintf("HTTP %d", p.Status),
+		})
+	}
+	return out
 }
 
 // Routes 列出期望网关路由，可按 service 过滤（跨仓路由单一来源的读取入口）。
@@ -436,15 +638,24 @@ func (s *Service) PatchChange(id string, in PatchChangeInput) (*change.Change, e
 }
 
 func (s *Service) readMeta(id string) (time.Time, error) {
-	m, err := s.meta.Get(id)
+	m, err := s.readMetaRecord(id)
 	if err != nil {
 		return time.Time{}, err
 	}
 	return m.At, nil
 }
 
+// readMetaRecord 读整条元记录（时间 + 采集元数据）。
+func (s *Service) readMetaRecord(id string) (*meta, error) {
+	return s.meta.Get(id)
+}
+
 func (s *Service) writeMeta(id string, at time.Time) error {
-	return s.meta.Put(id, &meta{ID: id, At: at})
+	return s.writeMetaRecord(&meta{ID: id, At: at})
+}
+
+func (s *Service) writeMetaRecord(m *meta) error {
+	return s.meta.Put(m.ID, m)
 }
 
 // replaceCollection 按资源标识整份替换集合：wanted 内的写入，多余删除。

@@ -363,3 +363,46 @@ fn 服务端四百零一按错误体打印并退1() {
         "{stderr}"
     );
 }
+
+#[test]
+fn probes_get读探测快照() {
+    let body = r#"{"probes":[{"id":"qtcloud-code-healthz","url":"https://api.quanttide.com/qtcloud-code/healthz","status":200,"checked_at":"2026-12-27T07:00:00Z"}],"reported_at":"2026-12-27T07:00:01Z"}"#.to_string();
+    let (base, server) = spawn_server(vec![(200, body)]);
+    let creds = write_credentials(&base, "probes-get.json");
+
+    let output = run_cli(&base, &creds, &["probes", "get"]);
+    let hits = server.join().expect("假 provider 线程应正常结束");
+    let _ = std::fs::remove_file(&creds);
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("qtcloud-code-healthz"), "{stdout}");
+    assert_eq!(hits[0].method, "GET");
+    assert_eq!(hits[0].target, "/probes");
+}
+
+#[test]
+fn probes_put整份上报走put并带请求体() {
+    let payload = r#"{"probes":[{"id":"p1","url":"https://example.com/healthz","status":200,"checked_at":"2026-12-27T07:00:00Z"}],"collected_by":"hermes","source":"curl"}"#;
+    let (base, server) = spawn_server(vec![(
+        200,
+        r#"{"probes":[{"id":"p1"}],"reported_at":"2026-12-27T07:00:01Z"}"#.to_string(),
+    )]);
+    let creds = write_credentials(&base, "probes-put.json");
+    let file = temp_path("probes-payload.json");
+    std::fs::write(&file, payload).expect("应能写待发文件");
+
+    let output = run_cli(
+        &base,
+        &creds,
+        &["probes", "put", file.to_str().expect("路径应是 UTF-8")],
+    );
+    let hits = server.join().expect("假 provider 线程应正常结束");
+    let _ = std::fs::remove_file(&creds);
+    let _ = std::fs::remove_file(&file);
+
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(hits[0].method, "PUT");
+    assert_eq!(hits[0].target, "/probes");
+    assert_eq!(hits[0].body, payload, "应把文件原文整份发出去");
+}
