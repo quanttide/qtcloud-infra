@@ -10,7 +10,7 @@
 cargo install qtcloud-infra-cli
 ```
 
-或从 Release 取打包好的二进制（`qtcloud-infra-<target>.tar.gz`）。
+或从 [Releases](https://github.com/quanttide/qtcloud-infra/releases) 取二进制：`qtcloud-infra-linux-x86_64`、`qtcloud-infra-windows-x86_64.exe`（macOS 用 `cargo install`）。
 
 ## 用法
 
