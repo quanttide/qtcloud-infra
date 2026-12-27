@@ -8,8 +8,8 @@
 
 ### Added
 
-- provider `0.2.0-alpha.1`：路由多 `parameters`（声明的查询/请求头参数）、CDN 域名多 `certificate_expires_at` 与 `cname`、观测快照多采集元数据（`collected_at`／`collected_by`／`source`）、新增探测快照 `GET/PUT /probes`、`GET /drift` 多 `warnings`（`certificate_expiring` 60 天窗口与 `probe_unhealthy` 两类，不塞进四态漂移）
-- cli `0.2.0-alpha.1`：`probes get|put <文件>`
+- provider `0.1.0-alpha.2`：路由多 `parameters`（声明的查询/请求头参数）、CDN 域名多 `certificate_expires_at` 与 `cname`、观测快照多采集元数据（`collected_at`／`collected_by`／`source`）、新增探测快照 `GET/PUT /probes`、`GET /drift` 多 `warnings`（`certificate_expiring` 60 天窗口与 `probe_unhealthy` 两类，不塞进四态漂移）
+- cli `0.1.0-alpha.2`：`probes get|put <文件>`
 - `scripts/api-gateway/deploy.sh`：补 `/qtcloud-infra/probes`（GET／PUT）两条网关路由；`ServiceTimeout` 由 `60`（毫秒，即 60ms）改 `60000`——82 条路由后 `/drift` 与整份 `PUT /observed` 都在一秒内收 `D504TO`
 - `scripts/bootstrap/seed_cloud_state.py`：把 code / devops / infra 三个云的整份现网情况（路由 + 参数 + 发布状态、CDN 域名 + 证书到期 + CNAME、探测 9 条）登记进 provider 并回写变更
 - `src/cli/`：qtcloud-infra 的命令行端位（Rust，lib + bin，`0.1.0-alpha.1`）——命令面只调 provider 现有接口：`whoami`、`routes [--service]`、`desired get|put`、`observed get|put`、`drift`、`changes list|report`；令牌沿用共享凭据文件，网关 504 自动重试，写侧整份替换；本机假 provider 的进程级测试 15 条；`release-cli.yml` 由 `cli/*` tag 触发四道门 + 两平台二进制 + crates.io

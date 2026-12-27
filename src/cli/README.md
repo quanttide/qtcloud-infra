@@ -2,7 +2,7 @@
 
 量潮基础设施云命令行。命令面只调 provider 现有接口：读期望状态（desired）、观测快照（observed）、漂移（drift）、跨仓路由正本（routes）与变更记录（changes），写侧是整份替换 desired／observed 与回写变更执行结果。provider 不调阿里云——执行动作在 cli／脚本／控制台那一侧，这里只登记期望、看漂移、留回执。
 
-当前版本 `0.1.0-alpha.1`。默认走标准网关 `https://api.quanttide.com/qtcloud-infra`，`--api-base` 或 `QTCLOUD_INFRA_API_BASE_URL` 可覆盖（本地开发指 `http://localhost:8080`）。
+当前版本 `0.1.0-alpha.2`。默认走标准网关 `https://api.quanttide.com/qtcloud-infra`，`--api-base` 或 `QTCLOUD_INFRA_API_BASE_URL` 可覆盖（本地开发指 `http://localhost:8080`）。
 
 ## 安装
 

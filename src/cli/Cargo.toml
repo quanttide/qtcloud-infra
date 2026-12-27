@@ -1,6 +1,6 @@
 [package]
 name = "qtcloud-infra-cli"
-version = "0.2.0-alpha.1"
+version = "0.1.0-alpha.2"
 edition = "2024"
 description = "量潮基础设施云 CLI：读写 provider 的期望状态、观测快照、漂移与变更"
 authors = ["QuantTide <opensource@quanttide.com>"]

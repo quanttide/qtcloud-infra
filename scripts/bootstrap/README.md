@@ -32,7 +32,7 @@ python3 scripts/bootstrap/seed_gateway_routes.py         # 头一轮那版（inf
 4. 把本轮 pending 变更回写执行结果（`PATCH /changes/{id}`，`status=applied`）；
 5. 回读 `GET /routes?service=qtcloud-infra` / `?service=qtcloud-devops` 校验条数。
 
-## 三云登记结果（2026-12-27，provider 0.2.0-alpha.1 / cli 0.2.0-alpha.1）
+## 三云登记结果（2026-12-27，provider 0.1.0-alpha.2 / cli 0.1.0-alpha.2）
 
 `seed_cloud_state.py` 把 code / devops / infra 三个云的整份现网情况登记进 provider：
 
@@ -40,7 +40,7 @@ python3 scripts/bootstrap/seed_gateway_routes.py         # 头一轮那版（inf
 |----|------|
 | 网关路由 | 82 条：`qtcloud-code` 24 + `qtcloud-devops` 46 + `qtcloud-infra` 12，每条带声明的 `parameters` 与 `deployed` |
 | CDN 域名 | 6 条（两个云的 site／lite／studio），带 `certificate_expires_at`、`cname` 与回源桶 |
-| 探测 | 9 条：三个 provider 的 `/healthz`（都是 200，版本 `0.2.0-alpha.1`／`0.1.0-alpha.1`）与六个域名根 |
+| 探测 | 9 条：三个 provider 的 `/healthz`（都是 200，版本 `0.1.0-alpha.2`／`0.1.0-alpha.1`）与六个域名根 |
 | `GET /drift` | `{routes: 0, cdn_domains: 0, warnings: 0}` |
 | `GET /changes` | 88 条 create 变更 → 全部回写 `applied` |
 | 回读 `/routes?service=` | code 24 ／ devops 46 ／ infra 12 |
